@@ -53,7 +53,21 @@ void Net::loadDefaultNet() {
 
     weights1 = defaultWeights.weights1;
     bias0 = defaultWeights.bias0;
-    bias1 = defaultWeights.bias1;
+
+    for (size_t i = 0; i < bias1.size(); i++)
+        bias1[i] = defaultWeights.bias1[i] * 255;
+
+    for (size_t i = 0; i < weights2.size(); i++)
+        weights2[i] = float(defaultWeights.weights2[i]) / 8192.0f;
+
+    for (size_t i = 0; i < weights3.size(); i++)
+        weights3[i] = float(defaultWeights.weights3[i]) / 8192.0f;
+
+    for (size_t i = 0; i < bias2.size(); i++)
+        bias2[i] = float(defaultWeights.bias2[i]) / 8192.0f;
+
+    for (size_t i = 0; i < bias3.size(); i++)
+        bias3[i] = float(defaultWeights.bias3[i]) / 8192.0f;
 
     wdlWeights = defaultWdl.weights1;
     wdlBias    = defaultWdl.bias1;
@@ -79,7 +93,9 @@ void Net::initAccumulator(Position &pos) {
 }
 
 int Net::calculate(Color c, uint64_t occupied, Piece* mailbox) {
-    int output = 0;
+    std::array<int, L2_SIZE  > l1Out = bias1;
+    std::array<float, L3_SIZE> l2Out = bias2;
+    float output = bias3[0];
 
     while (occupied) {
         int sq = popLSB(occupied);
@@ -98,12 +114,24 @@ int Net::calculate(Color c, uint64_t occupied, Piece* mailbox) {
             int nUs   = (sq * 32) + i;
             int nThem = ((sq ^ 56) * 32) + i;
 
-            output += screlu(accumulator[ c][nUs  ]) * weights1[L1_SIZE * ourPiece   + nUs                 ];
-            output += screlu(accumulator[!c][nThem]) * weights1[L1_SIZE * theirPiece + nThem + L1_SIZE * 12];
+            int nWU = L1_SIZE * ourPiece   + nUs;
+            int nWT = L1_SIZE * theirPiece + nThem;
+
+            for (int m = 0; m < L2_SIZE; m++) {
+                l1Out[m] += screlu(accumulator[ c][nUs  ]) * weights1[nWU * L2_SIZE + m                         ];
+                l1Out[m] += screlu(accumulator[!c][nThem]) * weights1[nWT * L2_SIZE + m + L1_SIZE * 12 * L2_SIZE];
+            }
         }
     }
 
-    return ((output / 403) + bias1[0]) * 133 / (64 * 403);
+    for (int n = 0; n < L2_SIZE; n++)
+        for (int m = 0; m < L3_SIZE; m++)
+            l2Out[m] += screlu(float(l1Out[n]) / 255.0f / 255.0f / 100.0f) * weights2[n * L3_SIZE + m];
+
+    for (int i = 0; i < L3_SIZE; i++)
+        output += screlu(l2Out[i]) * weights3[i];
+
+    return output * 133;
 }
 
 std::tuple<float, float, float> Net::getWDL(Color c) {
