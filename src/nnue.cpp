@@ -110,16 +110,19 @@ int Net::calculate(Color c, uint64_t occupied, Piece* mailbox) {
             theirPiece = temp;
         }
 
+        const int o = (ourPiece < 6) * L1_SIZE;
+        const int t = (theirPiece < 6) * L1_SIZE;
+
         for (int i = 0; i < 32; i++) {
             int nUs   = (sq * 32) + i;
             int nThem = ((sq ^ 56) * 32) + i;
 
-            int nWU = L1_SIZE * ourPiece   + nUs;
-            int nWT = L1_SIZE * theirPiece + nThem;
+            int nWU = o + nUs;
+            int nWT = t + nThem;
 
             for (int m = 0; m < L2_SIZE; m++) {
                 l1Out[m] += screlu(accumulator[ c][nUs  ]) * weights1[nWU * L2_SIZE + m                         ];
-                l1Out[m] += screlu(accumulator[!c][nThem]) * weights1[nWT * L2_SIZE + m + L1_SIZE * 12 * L2_SIZE];
+                l1Out[m] += screlu(accumulator[!c][nThem]) * weights1[nWT * L2_SIZE + m + L1_SIZE * 2 * L2_SIZE];
             }
         }
     }

@@ -23,9 +23,9 @@ static const int NET_SIZE = 3;
 static const std::array<int, NET_SIZE> LAYER_SIZE = {INPUT_SIZE, L1_SIZE, OUTPUT_SIZE};
 
 struct Weights {
-    std::array<int16_t , L1_SIZE * INPUT_SIZE * 12> weights0{};
-    std::array<int16_t, L1_SIZE * 12> bias0{};
-    std::array<int16_t, L1_SIZE * L2_SIZE * 2 * 12> weights1{};
+    std::array<int16_t, L1_SIZE * INPUT_SIZE * 12> weights0{};
+    std::array<int16_t, L1_SIZE * 2> bias0{};
+    std::array<int16_t, L1_SIZE * L2_SIZE * 2 * 2> weights1{};
     std::array<int16_t, L2_SIZE> bias1{};
     std::array<int16_t, L2_SIZE * L3_SIZE> weights2{};
     std::array<int16_t, L3_SIZE> bias2{};
@@ -41,8 +41,8 @@ struct WDLHead {
 class Net {
 public:
     std::array<int16_t , L1_SIZE * INPUT_SIZE * 12> weights0{};
-    std::array<int16_t, L1_SIZE * 12> bias0{};
-    std::array<int16_t, L1_SIZE * L2_SIZE * 2 * 12> weights1{};
+    std::array<int16_t, L1_SIZE * 2> bias0{};
+    std::array<int16_t, L1_SIZE * L2_SIZE * 2 * 2> weights1{};
     std::array<int, L2_SIZE> bias1{};
     std::array<float, L2_SIZE * L3_SIZE> weights2{};
     std::array<float, L3_SIZE> bias2{};
@@ -126,8 +126,8 @@ inline void Net::refreshMiniAcc(Position& pos, Piece piece, int square) {
     int bSquare = square ^ 56;
     Piece bPiece = makePiece(typeOf(piece), !colorOf(piece));
 
-    memcpy(&accumulator[WHITE][ square * 32], &bias0[square  * 32 + L1_SIZE * piece ], 32 * sizeof(int16_t));
-    memcpy(&accumulator[BLACK][bSquare * 32], &bias0[bSquare * 32 + L1_SIZE * bPiece], 32 * sizeof(int16_t));
+    memset(&accumulator[WHITE][ square * 32], 0, 32 * sizeof(int16_t));
+    memset(&accumulator[BLACK][bSquare * 32], 0, 32 * sizeof(int16_t));
 
     while (occupied) {
         int sq = popLSB(occupied);
