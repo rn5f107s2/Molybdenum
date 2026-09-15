@@ -55,7 +55,7 @@ void Net::loadDefaultNet() {
     bias0 = defaultWeights.bias0;
 
     for (size_t i = 0; i < bias1.size(); i++)
-        bias1[i] = defaultWeights.bias1[i] * 255;
+        bias1[i] = defaultWeights.bias1[i] * 255 * 193 / 127;
 
     for (size_t i = 0; i < weights2.size(); i++)
         weights2[i] = float(defaultWeights.weights2[i]) / 8192.0f;
@@ -121,15 +121,17 @@ int Net::calculate(Color c, uint64_t occupied, Piece* mailbox) {
             int nWT = t + nThem;
 
             for (int m = 0; m < L2_SIZE; m++) {
-                l1Out[m] += screlu(accumulator[ c][nUs  ]) * weights1[nWU * L2_SIZE + m                         ];
+                l1Out[m] += screlu(accumulator[ c][nUs  ]) * weights1[nWU * L2_SIZE + m                        ];
                 l1Out[m] += screlu(accumulator[!c][nThem]) * weights1[nWT * L2_SIZE + m + L1_SIZE * 2 * L2_SIZE];
             }
         }
     }
 
     for (int n = 0; n < L2_SIZE; n++)
-        for (int m = 0; m < L3_SIZE; m++)
-            l2Out[m] += screlu(float(l1Out[n]) / 255.0f / 255.0f / 100.0f) * weights2[n * L3_SIZE + m];
+        for (int m = 0; m < L3_SIZE; m++) {
+            std::cout << std::max(float(l1Out[n]) / 255.0f / 255.0f / 193.0f, 0.0f) << std::endl;
+            l2Out[m] += std::max(float(l1Out[n]) / 255.0f / 255.0f / 193.0f, 0.0f) * weights2[n * L3_SIZE + m];
+        }
 
     for (int i = 0; i < L3_SIZE; i++)
         output += screlu(l2Out[i]) * weights3[i];
