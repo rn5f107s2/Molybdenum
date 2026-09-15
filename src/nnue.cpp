@@ -129,12 +129,12 @@ int Net::calculate(Color c, uint64_t occupied, Piece* mailbox) {
 
     for (int n = 0; n < L2_SIZE; n++)
         for (int m = 0; m < L3_SIZE; m++) {
-            std::cout << std::max(float(l1Out[n]) / 255.0f / 255.0f / 193.0f, 0.0f) << std::endl;
             l2Out[m] += std::max(float(l1Out[n]) / 255.0f / 255.0f / 193.0f, 0.0f) * weights2[n * L3_SIZE + m];
         }
 
-    for (int i = 0; i < L3_SIZE; i++)
+    for (int i = 0; i < L3_SIZE; i++) {
         output += screlu(l2Out[i]) * weights3[i];
+    }
 
     return output * 133;
 }
