@@ -16,7 +16,7 @@ enum Toggle {
 
 static const int INPUT_SIZE = 12 * 64;
 static const int L1_SIZE = 32 * 64;
-static const int L2_SIZE = 8;
+static const int L2_SIZE = 16;
 static const int L3_SIZE = 32;
 static const int OUTPUT_SIZE = 1;
 static const int NET_SIZE = 3;
@@ -25,7 +25,7 @@ static const std::array<int, NET_SIZE> LAYER_SIZE = {INPUT_SIZE, L1_SIZE, OUTPUT
 struct Weights {
     std::array<int16_t, L1_SIZE * INPUT_SIZE * 12> weights0{};
     std::array<int16_t, L1_SIZE * 2> bias0{};
-    std::array<int16_t, L1_SIZE * L2_SIZE * 2 * 2> weights1{};
+    std::array<int16_t, L1_SIZE * L2_SIZE * 2> weights1{};
     std::array<int16_t, L2_SIZE> bias1{};
     std::array<int16_t, L2_SIZE * L3_SIZE> weights2{};
     std::array<int16_t, L3_SIZE> bias2{};
@@ -42,7 +42,7 @@ class Net {
 public:
     std::array<int16_t , L1_SIZE * INPUT_SIZE * 12> weights0{};
     std::array<int16_t, L1_SIZE * 2> bias0{};
-    std::array<int16_t, L1_SIZE * L2_SIZE * 2 * 2> weights1{};
+    std::array<int16_t, L1_SIZE * L2_SIZE * 2> weights1{};
     std::array<int, L2_SIZE> bias1{};
     std::array<float, L2_SIZE * L3_SIZE> weights2{};
     std::array<float, L3_SIZE> bias2{};
@@ -71,6 +71,11 @@ public:
 inline int screlu(int16_t input) {
     int clamped = std::clamp(input, int16_t(0), int16_t(255));
     return clamped * clamped;
+}
+
+inline int crelu(int16_t input) {
+    int clamped = std::clamp(input, int16_t(0), int16_t(255));
+    return clamped;
 }
 
 inline float screlu(float input) {
