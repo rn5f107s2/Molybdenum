@@ -209,7 +209,8 @@ void Position::makeMove(Move move) {
 
     uint64_t white = getOccupied<WHITE>();
     uint64_t black = getOccupied<BLACK>();
-    uint64_t dirty = (white | black) & ~cleanBitboard;
+    uint64_t occupied = white | black;
+    uint64_t dirty    = occupied & ~cleanBitboard;
 
     // This is unnecesarily complex but for some reason faster this way
     if (flag != CASTLING) {
@@ -251,6 +252,37 @@ void Position::makeMove(Move move) {
                 else
                     net->addSub<BLACK, BLACK>(*this, cleanBitboard, white, movedPiece, to, mp, from, pc, sq, movedFromAttacks, movedToAttacks);
         }
+    }
+
+    uint64_t threatUpdateFrom = getAttacks<QUEEN>(from, occupied) & ~extendedMasksBBs[from][to] & occupied;
+    uint64_t threatUpdateTo   = getAttacks<QUEEN>(to  , occupied) & ~extendedMasksBBs[from][to] & occupied;
+
+    while (threatUpdateFrom) {
+        int sq = popLSB(threatUpdateFrom);
+
+        if (!(threatUpdateFrom & extendedMasksBBs[from][sq]))
+            continue;
+
+        int sq2 = lsb(threatUpdateFrom & extendedMasksBBs[from][sq]);
+
+        threatUpdateFrom ^= (1ULL << sq2);
+
+        net->toggleThreat<On>(*this, sq , sq2);
+        net->toggleThreat<On>(*this, sq2, sq );
+    }
+
+    while (threatUpdateTo && capturedPiece == NO_PIECE) {
+        int sq = popLSB(threatUpdateTo);
+
+        if (!(threatUpdateTo & extendedMasksBBs[to][sq]))
+            continue;
+
+        int sq2 = lsb(threatUpdateTo & extendedMasksBBs[to][sq]);
+
+        threatUpdateTo ^= (1ULL << sq2);
+
+        net->toggleThreat<Off>(*this, sq , sq2);
+        net->toggleThreat<Off>(*this, sq2, sq );
     }
 }
 

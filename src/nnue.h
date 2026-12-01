@@ -124,6 +124,9 @@ public:
     inline void pushAccToStack(uint64_t occupied);
     inline void popAccStack();
 
+    template<Toggle STATE>
+    inline void toogleThreat(Position& pos, int sq, int sq2);
+
     int8_t activated[MINI_ACC_SIZE * 2];
 };
 
