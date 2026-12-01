@@ -114,6 +114,8 @@ void Position::makeMove(Move move) {
     uint64_t capturedAttacks  = 0;
     uint64_t movedToAttacks   = 0;
     uint64_t movedFromAttacks = 0;
+    uint64_t epMask           = 0;
+    uint64_t threatUpdateEP   = 0;
 
     cleanBitboard &= ~(1ULL << from);
     cleanBitboard &= ~(1ULL << to);
@@ -134,8 +136,8 @@ void Position::makeMove(Move move) {
     bitBoards[movedPiece] ^= 1ULL << from;
     updateKey(movedPiece,  from, key);
 
-    movedFromAttacks = getAttacks<QUEEN>(from, preOccupied);
-    movedToAttacks   = getAttacks<QUEEN>(to  , preOccupied ^ (1ULL << from));
+    movedFromAttacks = getAttacks<QUEEN>(from, preOccupied) & ~getAttacks<KING>(from);
+    movedToAttacks   = getAttacks<QUEEN>(to  , preOccupied ^ (1ULL << from)) & ~getAttacks<KING>(to);
 
     if (flag == ENPASSANT) {
         int capturedPawn = capPc = movedPiece == WHITE_PAWN ? BLACK_PAWN : WHITE_PAWN;
@@ -144,6 +146,14 @@ void Position::makeMove(Move move) {
         pieceLocations[capSq = lsb(captureSquare)] = NO_PIECE;
 
         cleanBitboard &= ~captureSquare;
+
+        // Rook threats covered by itehr update
+        threatUpdateEP = getAttacks<BISHOP>(capSq, preOccupied) & preOccupied;
+
+        epMask = extendedMasksBBs[capSq][to];
+
+        capturedAttacks = getAttacks<QUEEN>(capSq, preOccupied) & ~getAttacks<KING>(capSq) & preOccupied;
+        movedToAttacks  = getAttacks<QUEEN>(to  , preOccupied ^ (1ULL << from) ^ (1ULL << capSq)) & ~getAttacks<KING>(to);
     }
 
     if (flag == CASTLING) {
@@ -163,12 +173,19 @@ void Position::makeMove(Move move) {
         updateKey(movedPiece, to, key);
 
         updateKey(rook, rookFrom, key);
-        updateKey(rook, rookTo, key);
+        updateKey(rook, rookTo  , key);
+
+        uint64_t diff = (1ULL << rookFrom) | (1ULL << rookTo) | (1ULL << to) | (1ULL << from);
+
+        uint64_t rookToThreats   = getAttacks<QUEEN>(rookTo  , preOccupied ^ diff) & ~getAttacks<KING>(rookTo);
+        uint64_t rookFromThreats = getAttacks<QUEEN>(rookFrom, preOccupied ^ diff) & ~getAttacks<KING>(rookFrom);
+
+        movedToAttacks = getAttacks<QUEEN>(to, preOccupied ^ diff) & ~getAttacks<KING>(to);
         
         if (colorOf(rook))
-            net->addaddSubSub<WHITE>(*this, cleanBitboard, from, to, rookFrom, rookTo, rook, movedPiece);
+            net->addaddSubSub<WHITE>(*this, cleanBitboard, from, to, rookFrom, rookTo, rook, movedPiece, rookFromThreats, movedFromAttacks, rookToThreats, movedToAttacks);
         else
-            net->addaddSubSub<BLACK>(*this, cleanBitboard, from, to, rookFrom, rookTo, rook, movedPiece);
+            net->addaddSubSub<BLACK>(*this, cleanBitboard, from, to, rookFrom, rookTo, rook, movedPiece, rookFromThreats, movedFromAttacks, rookToThreats, movedToAttacks);
     }
 
     if (flag == PROMOTION) {
@@ -257,6 +274,8 @@ void Position::makeMove(Move move) {
     uint64_t threatUpdateFrom = getAttacks<QUEEN>(from, occupied) & ~extendedMasksBBs[from][to] & occupied;
     uint64_t threatUpdateTo   = getAttacks<QUEEN>(to  , occupied) & ~extendedMasksBBs[from][to] & occupied;
 
+    threatUpdateTo &= ~epMask;
+
     while (threatUpdateFrom) {
         int sq = popLSB(threatUpdateFrom);
 
@@ -284,6 +303,21 @@ void Position::makeMove(Move move) {
         net->toggleThreat<Off>(*this, sq , sq2);
         net->toggleThreat<Off>(*this, sq2, sq );
     }
+
+
+    while (threatUpdateEP) {
+        int sq = popLSB(threatUpdateEP);
+
+        if (!(threatUpdateEP & extendedMasksBBs[capSq][sq]))
+            continue;
+
+        int sq2 = lsb(threatUpdateEP & extendedMasksBBs[capSq][sq]);
+
+        threatUpdateEP ^= (1ULL << sq2);
+
+        net->toggleThreat<On>(*this, sq , sq2);
+        net->toggleThreat<On>(*this, sq2, sq );
+    } 
 }
 
 void Position::unmakeMove(Move move) {

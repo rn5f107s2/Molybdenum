@@ -118,7 +118,7 @@ public:
     template<Color ON_COLOR, Color OFF_COLOR, Color CAP_COLOR>
     inline void addSubSub(Position& pos, uint64_t cleanBitboard, uint64_t white, int onPiece, int onSquare, int offPiece, int offSquare, int capPiece, int capSq, int refreshPc, int refreshSq, uint64_t attackedOff, uint64_t attackedOn, uint64_t attackedCap);
     template<Color C>
-    inline void addaddSubSub(Position& pos, uint64_t cleanBitboard, int from, int to, int rFrom, int tRo, int rook, int king);
+    inline void addaddSubSub(Position& pos, uint64_t cleanBitboard, int from, int to, int rFrom, int tRo, int rook, int king, uint64_t rookFromThreats, uint64_t kingFromThreats, uint64_t rookToThreats, uint64_t kingToThreats);
     void refreshMiniAcc(Position& pos, Piece piece, int square);
     inline void moveFeature(int piece, int from, int to);
     inline void pushAccToStack(uint64_t occupied);
@@ -642,17 +642,22 @@ inline void Net::addSubSub(Position& pos, uint64_t cleanBitboard, uint64_t white
 }
 
 template<Color C>
-inline void Net::addaddSubSub(Position& pos, uint64_t cleanBitboard, int from, int to, int rFrom, int rTo, int rook, int king) {
+inline void Net::addaddSubSub(Position& pos, uint64_t cleanBitboard, int from, int to, int rFrom, int rTo, int rook, int king, uint64_t rookFromThreats, uint64_t kingFromThreats, uint64_t rookToThreats, uint64_t kingToThreats) {
     while (cleanBitboard) {
         int sq   = popLSB(cleanBitboard);
         Piece pc = pos.pieceOn(sq);
 
+        bool add1 = kingToThreats   & (1ULL << sq);
+        bool add2 = rookToThreats   & (1ULL << sq); 
+        bool sub1 = kingFromThreats & (1ULL << sq); 
+        bool sub2 = rookFromThreats & (1ULL << sq); 
+
         int flip = (sq & 4) ? 7 : 0;
 
-        int add1Offset = index_new<WHITE>(pc, sq ^ flip, king, to ^ flip);
-        int add2Offset = index_new<WHITE>(pc, sq ^ flip, rook, rTo ^ flip);
-        int sub1Offset = index_new<WHITE>(pc, sq ^ flip, king, from ^ flip);
-        int sub2Offset = index_new<WHITE>(pc, sq ^ flip, rook, rFrom ^ flip);
+        int add1Offset = index_new<WHITE>(pc, sq ^ flip, king, to ^ flip, add1);
+        int add2Offset = index_new<WHITE>(pc, sq ^ flip, rook, rTo ^ flip, add2);
+        int sub1Offset = index_new<WHITE>(pc, sq ^ flip, king, from ^ flip, sub1);
+        int sub2Offset = index_new<WHITE>(pc, sq ^ flip, rook, rFrom ^ flip, sub2);
 
         addaddSubSubSingle<C>(sq, add1Offset, add2Offset, sub1Offset, sub2Offset);
     }
