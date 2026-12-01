@@ -242,14 +242,14 @@ void Position::makeMove(Move move) {
         } else {
             if (colorOf(movedPiece))
                 if (colorOf(mp))
-                    net->addSub<WHITE, WHITE>(*this, cleanBitboard, white, movedPiece, to, mp, from, pc, sq);
+                    net->addSub<WHITE, WHITE>(*this, cleanBitboard, white, movedPiece, to, mp, from, pc, sq, movedFromAttacks, movedToAttacks);
                 else
-                    net->addSub<WHITE, BLACK>(*this, cleanBitboard, white, movedPiece, to, mp, from, pc, sq);
+                    net->addSub<WHITE, BLACK>(*this, cleanBitboard, white, movedPiece, to, mp, from, pc, sq, movedFromAttacks, movedToAttacks);
             else
                 if (colorOf(mp))
-                    net->addSub<BLACK, WHITE>(*this, cleanBitboard, white, movedPiece, to, mp, from, pc, sq);
+                    net->addSub<BLACK, WHITE>(*this, cleanBitboard, white, movedPiece, to, mp, from, pc, sq, movedFromAttacks, movedToAttacks);
                 else
-                    net->addSub<BLACK, BLACK>(*this, cleanBitboard, white, movedPiece, to, mp, from, pc, sq);
+                    net->addSub<BLACK, BLACK>(*this, cleanBitboard, white, movedPiece, to, mp, from, pc, sq, movedFromAttacks, movedToAttacks);
         }
     }
 }
@@ -299,7 +299,7 @@ void Position::unmakeMove(Move move) {
     }
 
     sideToMove = !sideToMove;
-    //net->popAccStack();
+    net->popAccStack();
 }
 
 void Position::clearBoard() {

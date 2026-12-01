@@ -114,7 +114,7 @@ public:
     void addaddSubSubSingle(int sq, int add1Offset, int add2Offset, int sub1Offset, int sub2Offset);
 
     template<Color ON_COLOR, Color OFF_COLOR>
-    void addSub(Position& pos, uint64_t cleanBitboard, uint64_t white, int onPiece, int onSquare, int offPiece, int offSquare, int refreshPc, int refreshSq, uint64_t attackedOff = 0, uint64_t attackedOn = 0);
+    void addSub(Position& pos, uint64_t cleanBitboard, uint64_t white, int onPiece, int onSquare, int offPiece, int offSquare, int refreshPc, int refreshSq, uint64_t attackedOff, uint64_t attackedOn);
     template<Color ON_COLOR, Color OFF_COLOR, Color CAP_COLOR>
     inline void addSubSub(Position& pos, uint64_t cleanBitboard, uint64_t white, int onPiece, int onSquare, int offPiece, int offSquare, int capPiece, int capSq, int refreshPc, int refreshSq);
     template<Color C>
