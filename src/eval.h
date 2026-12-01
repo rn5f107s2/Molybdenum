@@ -9,19 +9,19 @@ inline int evaluate(Position &pos) {
                                       : pos.net->calculate<BLACK>(pos);
 
     
-    Net* net = new Net();
-    net->loadDefaultNet();
-    net->initAccumulator(pos);
+    // Net* net = new Net();
+    // net->loadDefaultNet();
+    // net->initAccumulator(pos);
 
-    int eval2 = pos.sideToMove == WHITE ? net->calculate<WHITE>(pos)
-                                        : net->calculate<BLACK>(pos);
+    // int eval2 = pos.sideToMove == WHITE ? net->calculate<WHITE>(pos)
+    //                                     : net->calculate<BLACK>(pos);
 
-    if (eval2 != val) {
-        std::cout << "EVAL: " << val << " FRESH EVAL: " << eval2 << std::endl;
-        pos.printBoard();
-    }
+    // if (eval2 != val) {
+    //     std::cout << "EVAL: " << val << " FRESH EVAL: " << eval2 << std::endl;
+    //     pos.printBoard();
+    // }
 
-    delete net;
+    // delete net;
 
     return std::clamp(val, -MAXMATE + 1, MAXMATE - 1);
 }           
