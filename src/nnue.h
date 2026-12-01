@@ -12,6 +12,7 @@
 #include "Utility.h"
 #include "Position.h"
 #include "simd.h"
+#include "Movegen.h"
 
 enum Toggle {
     Off, On
@@ -40,8 +41,8 @@ struct NetWeights {
     using LW_T = std::conditional_t<PREPROCESSED, float , int16_t>;
     using B_T  = std::conditional_t<PREPROCESSED, int   , int16_t>;
 
-    constexpr static int N_WEIGHTS0 = PREPROCESSED ? L1_SIZE / 2 * INPUT_SIZE * 12
-                                                   : L1_SIZE * INPUT_SIZE * 12;
+    constexpr static int N_WEIGHTS0 = PREPROCESSED ? L1_SIZE / 2 * INPUT_SIZE * 12 * 2
+                                                   : L1_SIZE * INPUT_SIZE * 12 * 2;
 
     constexpr static int N_BIAS0 = PREPROCESSED ? L1_SIZE * 12
                                                 : L1_SIZE * 2;
@@ -68,7 +69,7 @@ const extern Weights defaultWeights;
 
 class Net {
 public:
-    const std::array<int16_t, L1_SIZE / 2 * INPUT_SIZE * 12>& weights0;
+    const std::array<int16_t, L1_SIZE / 2 * INPUT_SIZE * 12 * 2>& weights0;
     const std::array<int16_t, L1_SIZE * 12>& bias0;
     const std::array<int8_t, L1_SIZE * L2_SIZE * 2 * 2>& weights1;
     const std::array<int, L2_SIZE>& bias1;
@@ -113,7 +114,7 @@ public:
     void addaddSubSubSingle(int sq, int add1Offset, int add2Offset, int sub1Offset, int sub2Offset);
 
     template<Color ON_COLOR, Color OFF_COLOR>
-    void addSub(Position& pos, uint64_t cleanBitboard, uint64_t white, int onPiece, int onSquare, int offPiece, int offSquare, int refreshPc, int refreshSq);
+    void addSub(Position& pos, uint64_t cleanBitboard, uint64_t white, int onPiece, int onSquare, int offPiece, int offSquare, int refreshPc, int refreshSq, uint64_t attackedOff = 0, uint64_t attackedOn = 0);
     template<Color ON_COLOR, Color OFF_COLOR, Color CAP_COLOR>
     inline void addSubSub(Position& pos, uint64_t cleanBitboard, uint64_t white, int onPiece, int onSquare, int offPiece, int offSquare, int capPiece, int capSq, int refreshPc, int refreshSq);
     template<Color C>
@@ -154,7 +155,7 @@ int index_old(int bucketPc, int bucketSq, int featurePc, int featureSq) {
 }
 
 template<Color C> inline
-int index_new(int bucketPc, int bucketSq, int featurePc, int featureSq) {
+int index_new(int bucketPc, int bucketSq, int featurePc, int featureSq, bool threatened = false) {
     int bpt = typeOf(bucketPc);
     int fpt = typeOf(featurePc);
     int bpc = colorOf(bucketPc) == C;
@@ -162,38 +163,43 @@ int index_new(int bucketPc, int bucketSq, int featurePc, int featureSq) {
     int bsq = (bpc ? bucketSq  : bucketSq  ^ 56) | ((bpc ^ fpc) << 2);
     int fsq = colorOf(featurePc) ? featureSq : featureSq ^ 56;
     int ci  = !fpc;
+    int to  = threatened * (Weights::N_WEIGHTS0 / 2);
 
     return   fpt * 64 * 64 * MINI_ACC_SIZE * 2 * 6 
            + fsq * 64 * MINI_ACC_SIZE * 2 * 6 
            + bpt * 64 * MINI_ACC_SIZE * 2 
            + bsq * MINI_ACC_SIZE * 2 
-           + ci * MINI_ACC_SIZE;
+           + ci * MINI_ACC_SIZE
+           + to;
 }
 
 template<Color C, Color FPC> inline
-int index_new(int bucketPc, int bucketSq, int featurePc, int featureSq) {
+int index_new(int bucketPc, int bucketSq, int featurePc, int featureSq, bool threatened = false) {
     int bpt = typeOf(bucketPc);
     int fpt = typeOf(featurePc);
     int bpc = colorOf(bucketPc);
     int bsq = (bpc ? bucketSq  : bucketSq  ^ 56) | ((bpc ^ FPC) << 2);
     int fsq = FPC ? featureSq : featureSq ^ 56;
     int ci  = !FPC;
+    int to  = threatened * (Weights::N_WEIGHTS0 / 2);
 
     return     fpt * 64 * 64 * MINI_ACC_SIZE * 2 * 6
              + fsq * 64 * MINI_ACC_SIZE * 2 * 6 
              + bpt * 64 * MINI_ACC_SIZE * 2 
              + bsq * MINI_ACC_SIZE * 2
-             + ci * MINI_ACC_SIZE;
+             + ci * MINI_ACC_SIZE
+             + to;
 }
 
 template<Color C, Color BPC, Color FPC> inline
-int index_new(int bucketPc, int bucketSq, int featurePc, int featureSq) {
+int index_new(int bucketPc, int bucketSq, int featurePc, int featureSq, bool threatened = false) {
     int bpt = typeOf(bucketPc);
     int fpt = typeOf(featurePc);
     int bsq = BPC ? bucketSq  : bucketSq  ^ 56;
     int fsq = FPC ? featureSq : featureSq ^ 56;
     int ci  = !FPC;
     int ci2 = ((BPC ^ FPC) << 2);
+    int to  = threatened * (Weights::N_WEIGHTS0 / 2);
 
 
     // Color indexing maps the following way:
@@ -212,7 +218,8 @@ int index_new(int bucketPc, int bucketSq, int featurePc, int featureSq) {
             + bpt * 64 * MINI_ACC_SIZE * 2
             + ci2 * MINI_ACC_SIZE * 2 
             + bsq * MINI_ACC_SIZE * 2
-            + ci * MINI_ACC_SIZE;
+            + ci * MINI_ACC_SIZE
+            + to;
 }
 
 /**
@@ -379,7 +386,7 @@ inline void Net::addaddSubSubSingle(int sq, int add1Offset, int add2Offset, int 
 }
 
 template<Color ON_COLOR, Color OFF_COLOR>
-inline void Net::addSub(Position& pos, uint64_t cleanBitboard, uint64_t white, int onPiece, int onSquare, int offPiece, int offSquare, int refreshPc, int refreshSq) {
+inline void Net::addSub(Position& pos, uint64_t cleanBitboard, uint64_t white, int onPiece, int onSquare, int offPiece, int offSquare, int refreshPc, int refreshSq, uint64_t attackedOff, uint64_t attackedOn) {
     uint64_t wK = cleanBitboard & white & KINGSIDE;
     uint64_t wQ = cleanBitboard & white & QUEENSIDE;
     uint64_t bK = cleanBitboard & ~white & KINGSIDE;
@@ -407,11 +414,14 @@ inline void Net::addSub(Position& pos, uint64_t cleanBitboard, uint64_t white, i
         int sq   = popLSB(wK);
         Piece pc = pos.pieceOn(sq);
 
+        bool  onThreat = attackedOn  & (1ULL << sq);
+        bool offThreat = attackedOff & (1ULL << sq); 
+
         int flip = 0;
 
-        int  onOffset     = index_new<WHITE, WHITE, ON_COLOR >(pc, sq ^ flip,  onPiece, onSquare  ^ flip);
-        int offOffset     = index_new<WHITE, WHITE, OFF_COLOR>(pc, sq ^ flip, offPiece, offSquare ^ flip);
-        int refreshOffset = index_new<WHITE, RPC, WHITE>(refreshPc, refreshSq ^ rFlip, pc, sq ^ rFlip);
+        int  onOffset     = index_new<WHITE, WHITE, ON_COLOR >(pc, sq ^ flip,  onPiece, onSquare  ^ flip, onThreat);
+        int offOffset     = index_new<WHITE, WHITE, OFF_COLOR>(pc, sq ^ flip, offPiece, offSquare ^ flip, offThreat);
+        int refreshOffset = index_new<WHITE, RPC, WHITE>(refreshPc, refreshSq ^ rFlip, pc, sq ^ rFlip, onThreat);
 
         refreshSingle<WHITE>(this, refreshOffset, refreshAccs);
 
@@ -422,11 +432,14 @@ inline void Net::addSub(Position& pos, uint64_t cleanBitboard, uint64_t white, i
         int sq   = popLSB(wQ);
         Piece pc = pos.pieceOn(sq);
 
+        bool  onThreat = attackedOn  & (1ULL << sq);
+        bool offThreat = attackedOff & (1ULL << sq); 
+
         int flip = 7;
 
-        int  onOffset     = index_new<WHITE, WHITE, ON_COLOR >(pc, sq ^ flip,  onPiece, onSquare  ^ flip);
-        int offOffset     = index_new<WHITE, WHITE, OFF_COLOR>(pc, sq ^ flip, offPiece, offSquare ^ flip);
-        int refreshOffset = index_new<WHITE, RPC, WHITE>(refreshPc, refreshSq ^ rFlip, pc, sq ^ rFlip);
+        int  onOffset     = index_new<WHITE, WHITE, ON_COLOR >(pc, sq ^ flip,  onPiece, onSquare  ^ flip, onThreat);
+        int offOffset     = index_new<WHITE, WHITE, OFF_COLOR>(pc, sq ^ flip, offPiece, offSquare ^ flip, offThreat);
+        int refreshOffset = index_new<WHITE, RPC, WHITE>(refreshPc, refreshSq ^ rFlip, pc, sq ^ rFlip, onThreat);
 
         refreshSingle<WHITE>(this, refreshOffset, refreshAccs);
 
@@ -437,11 +450,14 @@ inline void Net::addSub(Position& pos, uint64_t cleanBitboard, uint64_t white, i
         int sq   = popLSB(bK);
         Piece pc = pos.pieceOn(sq);
 
+        bool  onThreat = attackedOn  & (1ULL << sq);
+        bool offThreat = attackedOff & (1ULL << sq); 
+
         int flip = 0;
 
-        int  onOffset     = index_new<WHITE, BLACK, ON_COLOR >(pc, sq ^ flip,  onPiece, onSquare ^ flip);
-        int offOffset     = index_new<WHITE, BLACK, OFF_COLOR>(pc, sq ^ flip, offPiece, offSquare ^ flip);
-        int refreshOffset = index_new<WHITE, RPC, BLACK>(refreshPc, refreshSq ^ rFlip, pc, sq ^ rFlip);
+        int  onOffset     = index_new<WHITE, BLACK, ON_COLOR >(pc, sq ^ flip,  onPiece, onSquare ^ flip, onThreat);
+        int offOffset     = index_new<WHITE, BLACK, OFF_COLOR>(pc, sq ^ flip, offPiece, offSquare ^ flip, offThreat);
+        int refreshOffset = index_new<WHITE, RPC, BLACK>(refreshPc, refreshSq ^ rFlip, pc, sq ^ rFlip, onThreat);
 
         refreshSingle<BLACK>(this, refreshOffset, refreshAccs);
 
@@ -452,11 +468,14 @@ inline void Net::addSub(Position& pos, uint64_t cleanBitboard, uint64_t white, i
         int sq   = popLSB(bQ);
         Piece pc = pos.pieceOn(sq);
 
+        bool  onThreat = attackedOn  & (1ULL << sq);
+        bool offThreat = attackedOff & (1ULL << sq); 
+
         int flip = 7;
 
-        int  onOffset     = index_new<WHITE, BLACK, ON_COLOR >(pc, sq ^ flip,  onPiece, onSquare ^ flip);
-        int offOffset     = index_new<WHITE, BLACK, OFF_COLOR>(pc, sq ^ flip, offPiece, offSquare ^ flip);
-        int refreshOffset = index_new<WHITE, RPC, BLACK>(refreshPc, refreshSq ^ rFlip, pc, sq ^ rFlip);
+        int  onOffset     = index_new<WHITE, BLACK, ON_COLOR >(pc, sq ^ flip,  onPiece, onSquare ^ flip, onThreat);
+        int offOffset     = index_new<WHITE, BLACK, OFF_COLOR>(pc, sq ^ flip, offPiece, offSquare ^ flip, offThreat);
+        int refreshOffset = index_new<WHITE, RPC, BLACK>(refreshPc, refreshSq ^ rFlip, pc, sq ^ rFlip, onThreat);
 
         refreshSingle<BLACK>(this, refreshOffset, refreshAccs);
 
@@ -789,6 +808,8 @@ inline void Net::refreshMiniAcc(Position& pos, Piece piece, int square) {
     
     if (square & 4)
         flip = 7;
+    uint64_t threats = getAttacks<QUEEN>(square, pos.getOccupied()) & ~getAttacks<KING>(square, pos.getOccupied());
+
 
     int biasIndex = L1_SIZE * 2 * typeOf(piece) + (colorOf(piece) ? square ^ flip : square ^ 56 ^ flip) * MINI_ACC_SIZE * 2;
 
@@ -799,7 +820,9 @@ inline void Net::refreshMiniAcc(Position& pos, Piece piece, int square) {
         int sq = popLSB(white);
         Piece pc = pos.pieceOn(sq);
 
-        int wOffset = index_new<WHITE>(piece, square ^ flip, pc, sq ^ flip);
+        bool threat = threats & (1ULL << sq);
+
+        int wOffset = index_new<WHITE>(piece, square ^ flip, pc, sq ^ flip, threat);
 
         refreshSingle<WHITE>(this, wOffset, square, accumulator);
     }
@@ -808,7 +831,9 @@ inline void Net::refreshMiniAcc(Position& pos, Piece piece, int square) {
         int sq = popLSB(black);
         Piece pc = pos.pieceOn(sq);
 
-        int wOffset = index_new<WHITE>(piece, square ^ flip, pc, sq ^ flip);
+        bool threat = threats & (1ULL << sq);
+
+        int wOffset = index_new<WHITE>(piece, square ^ flip, pc, sq ^ flip, threat);
 
         refreshSingle<BLACK>(this, wOffset, square, accumulator);
     }

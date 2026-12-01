@@ -45,13 +45,19 @@ void preprocess(std::ofstream& outfile) {
         packus_map[i] = c[i % (I16_PER_REG * 2)] + i / (I16_PER_REG * 2);
 
 
-    for (int fpc = 0; fpc < 12; fpc++)
-       for (int fsq = 0; fsq < 64; fsq++)
-            for (int bpc = 0; bpc < 12; bpc++)
-                for (int bsq = 0; bsq < 64; bsq++)
-                    for (int n = 0; n < MINI_ACC_SIZE; n++)
-                        if (!(bsq & 4))
-                            preprocessed.weights0[index_new<WHITE>(bpc, bsq, fpc, fsq) + n] = weights.weights0[index_old<WHITE>(bpc, bsq, fpc, fsq) + n];
+    for (int blocking = 0; blocking < 2; blocking++)
+        for (int fpc = 0; fpc < 12; fpc++)
+            for (int fsq = 0; fsq < 64; fsq++)
+                for (int bpc = 0; bpc < 12; bpc++)
+                    for (int bsq = 0; bsq < 64; bsq++)
+                        for (int n = 0; n < MINI_ACC_SIZE; n++)
+                            if (!(bsq & 4)) {
+                                if (!blocking)
+                                    preprocessed.weights0[index_new<WHITE>(bpc, bsq, fpc, fsq, false) + n] = weights.weights0[index_old<WHITE>(bpc, bsq, fpc, fsq) + n];
+                                else
+                                    preprocessed.weights0[index_new<WHITE>(bpc, bsq, fpc, fsq, true ) + n] 
+                                        = weights.weights0[index_old<WHITE>(bpc, bsq, fpc, fsq) + n] + weights.weights0[index_old<WHITE>(bpc, bsq, fpc, fsq) + n + RawWeights::N_WEIGHTS0 / 2];
+                            }
 
     for (int sq = 0; sq < 64; sq++) {
         for (int c = 0; c < 2; c++) {

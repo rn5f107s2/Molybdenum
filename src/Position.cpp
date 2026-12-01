@@ -109,7 +109,11 @@ void Position::makeMove(Move move) {
     Piece capPc = capturedPiece;
     int capSq   = to;
 
-    uint64_t cleanBitboard = getOccupied();
+    uint64_t preOccupied      = getOccupied();
+    uint64_t cleanBitboard    = preOccupied;
+    uint64_t capturedAttacks  = 0;
+    uint64_t movedToAttacks   = 0;
+    uint64_t movedFromAttacks = 0;
 
     cleanBitboard &= ~(1ULL << from);
     cleanBitboard &= ~(1ULL << to);
@@ -122,10 +126,16 @@ void Position::makeMove(Move move) {
     if (enPassantSquare)
         updateKey(fileOf(lsb(enPassantSquare)), key);
 
+    if (capturedPiece != NO_PIECE)
+        capturedAttacks = getAttacks<QUEEN>(to, preOccupied);
+
     plys50moveRule++;
     pieceLocations[from] = NO_PIECE;
     bitBoards[movedPiece] ^= 1ULL << from;
     updateKey(movedPiece,  from, key);
+
+    movedFromAttacks = getAttacks<QUEEN>(from, preOccupied);
+    movedToAttacks   = getAttacks<QUEEN>(to  , preOccupied ^ (1ULL << from));
 
     if (flag == ENPASSANT) {
         int capturedPawn = capPc = movedPiece == WHITE_PAWN ? BLACK_PAWN : WHITE_PAWN;
@@ -289,7 +299,7 @@ void Position::unmakeMove(Move move) {
     }
 
     sideToMove = !sideToMove;
-    net->popAccStack();
+    //net->popAccStack();
 }
 
 void Position::clearBoard() {

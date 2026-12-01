@@ -5,6 +5,8 @@
 #include "nnue.h"
 
 inline int evaluate(Position &pos) {
+    pos.net->initAccumulator(pos);
+
     int val = pos.sideToMove == WHITE ? pos.net->calculate<WHITE>(pos)
                                       : pos.net->calculate<BLACK>(pos);
 
