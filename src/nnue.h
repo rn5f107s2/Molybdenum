@@ -7,6 +7,7 @@
 #include <tuple>
 #include <algorithm>
 #include <immintrin.h>
+#include <type_traits>
 #include "BitStuff.h"
 #include "Utility.h"
 #include "Position.h"
@@ -19,6 +20,8 @@ enum Toggle {
 static constexpr int INPUT_SIZE = 12 * 64;
 static constexpr int MINI_ACC_SIZE = 32;
 static constexpr int L1_SIZE = MINI_ACC_SIZE * 64;
+static constexpr int L2_SIZE = 8;
+static constexpr int L3_SIZE = 32;
 static constexpr int OUTPUT_SIZE = 1;
 
 static constexpr int I16_PER_REG = (sizeof(vec_t) / sizeof(int16_t));
@@ -33,6 +36,10 @@ static_assert((MINI_ACC_SIZE * 2) % I16_PER_REG == 0);
 
 template<bool PREPROCESSED>
 struct NetWeights {
+    using FT_W = std::conditional_t<PREPROCESSED, int8_t, int16_t>;
+    using LW_T = std::conditional_t<PREPROCESSED, float , int16_t>;
+    using B_T  = std::conditional_t<PREPROCESSED, int   , int16_t>;
+
     constexpr static int N_WEIGHTS0 = PREPROCESSED ? L1_SIZE / 2 * INPUT_SIZE * 12
                                                    : L1_SIZE * INPUT_SIZE * 12;
 
@@ -41,8 +48,12 @@ struct NetWeights {
 
     std::array<int16_t, N_WEIGHTS0> weights0{};
     std::array<int16_t, N_BIAS0> bias0{};
-    std::array<int16_t, L1_SIZE * OUTPUT_SIZE * 2 * 2> weights1{};
-    std::array<int16_t, OUTPUT_SIZE> bias1{};
+    std::array<FT_W, L1_SIZE * L2_SIZE * 2 * 2> weights1{};
+    std::array<B_T , L2_SIZE> bias1{};
+    std::array<LW_T, L2_SIZE * L3_SIZE> weights2{};
+    std::array<LW_T, L3_SIZE> bias2{};
+    std::array<LW_T, L3_SIZE * OUTPUT_SIZE> weights3{};
+    std::array<LW_T, OUTPUT_SIZE> bias3{};
 };
 
 using Weights = NetWeights<true>;
@@ -59,8 +70,12 @@ class Net {
 public:
     const std::array<int16_t, L1_SIZE / 2 * INPUT_SIZE * 12>& weights0;
     const std::array<int16_t, L1_SIZE * 12>& bias0;
-    const std::array<int16_t, L1_SIZE * OUTPUT_SIZE * 2 * 2>& weights1;
-    const std::array<int16_t, OUTPUT_SIZE>& bias1;
+    const std::array<int8_t, L1_SIZE * L2_SIZE * 2 * 2>& weights1;
+    const std::array<int, L2_SIZE>& bias1;
+    const std::array<float, L2_SIZE * L3_SIZE>& weights2;
+    const std::array<float, L3_SIZE>& bias2;
+    const std::array<float, L3_SIZE * OUTPUT_SIZE>& weights3;
+    const std::array<float, OUTPUT_SIZE>& bias3;
     std::array<int16_t, L1_SIZE * 3 * 2> wdlWeights{};
     std::array<int16_t, 3> wdlBias{};
 
@@ -68,13 +83,16 @@ public:
     int16_t  accumulatorStack[MAXDEPTH + 7][L1_SIZE * 2];
     int accumulatorHead = 0;
 
-    Net() : weights0(defaultWeights.weights0), bias0(defaultWeights.bias0), weights1(defaultWeights.weights1), bias1(defaultWeights.bias1) {}
+    Net() : weights0(defaultWeights.weights0), bias0(defaultWeights.bias0), weights1(defaultWeights.weights1), bias1(defaultWeights.bias1),
+    weights2(defaultWeights.weights2), bias2(defaultWeights.bias2), weights3(defaultWeights.weights3), bias3(defaultWeights.bias3) {}
 
     void initAccumulator(Position &pos);
     template<Color C>
-    int calculate(uint64_t occupied, Piece* mailbox);
+    int calculate(Position& pos);
     std::tuple<float, float, float> getWDL(Color c);
     void loadDefaultNet();
+
+    int laterLayers(float* l1Out);
 
     template<Color C> inline
     void loadWeightsVecDual(vec_t& w, int offset, int i);
@@ -104,10 +122,18 @@ public:
     inline void moveFeature(int piece, int from, int to);
     inline void pushAccToStack(uint64_t occupied);
     inline void popAccStack();
+
+    int8_t activated[MINI_ACC_SIZE * 2];
 };
 
 inline int screlu(int16_t input) {
-    int clamped = std::clamp(input, int16_t(0), int16_t(403));
+    int clamped = std::clamp(input, int16_t(0), int16_t(255));
+    return clamped * clamped;
+}
+
+
+inline float screlu(float input) {
+    float clamped = std::clamp(input, 0.0f, 1.0f);
     return clamped * clamped;
 }
 
@@ -565,83 +591,194 @@ inline void Net::addaddSubSub(Position& pos, uint64_t cleanBitboard, int from, i
 }
 
 template<Color C> inline
-int Net::calculate(uint64_t occupied, Piece* mailbox) {
-    int output = 0;
+int Net::calculate(Position& pos) {
+    uint64_t usOcc   = C == WHITE ? pos.getOccupied<WHITE>() : __builtin_bswap64(pos.getOccupied<BLACK>());
+    uint64_t themOcc = C == WHITE ? pos.getOccupied<BLACK>() : __builtin_bswap64(pos.getOccupied<WHITE>());
+    Piece* mailbox = &pos.pieceLocations[0];
 
-    vec_t sum  = vec_setzero();
-    vec_t zero = vec_setzero();
-    vec_t qa   = vet_set1_epi16(403);
+    alignas(32) float l1Out[L2_SIZE];
 
-    while (occupied) {
-        int sq = popLSB(occupied);
+    constexpr int I32_PER_REG = I16_PER_REG / 2;
 
-        int ourPiece   = mailbox[sq ^ (56 * (C == BLACK))];
-        int theirPiece = makePiece(typeOf(ourPiece), !colorOf(ourPiece));
+    vec_t sums[L2_SIZE / I32_PER_REG];
 
-        if (C == BLACK) {
-            int temp = ourPiece;
-            ourPiece = theirPiece;
-            theirPiece = temp;
+    for (int i = 0; i < L2_SIZE; i += I32_PER_REG)
+        sums[i / I32_PER_REG] = vec_loadu((vec_t*) &bias1[i]);
+
+    while (usOcc) {
+        int sq = popLSB(usOcc);
+
+        const int o = L1_SIZE * 2;
+
+        int nSTM = ((sq ^ (56 * (C == BLACK))) * MINI_ACC_SIZE * 2) + (C == BLACK ? MINI_ACC_SIZE : 0);
+        int nNTM = ((sq ^ (56 * (C == BLACK))) * MINI_ACC_SIZE * 2) + (C == WHITE ? MINI_ACC_SIZE : 0);
+
+        vec_t zero = vec_setzero();
+        vec_t qa   = vet_set1_epi16(255);
+
+        for (int i = 0; i < MINI_ACC_SIZE; i += I16_PER_REG * 2) {
+            vec_t us1   = vec_loadu((vec_t*) &accumulator[nSTM               + i]);
+            vec_t us2   = vec_loadu((vec_t*) &accumulator[nSTM + I16_PER_REG + i]);
+            vec_t them1 = vec_loadu((vec_t*) &accumulator[nNTM               + i]);
+            vec_t them2 = vec_loadu((vec_t*) &accumulator[nNTM + I16_PER_REG + i]);
+
+            vec_t cUs1   = vec_min_epi16(vec_max_epi16(us1  , zero), qa);
+            vec_t cUs2   = vec_min_epi16(vec_max_epi16(us2  , zero), qa);
+            vec_t cThem1 = vec_min_epi16(vec_max_epi16(them1, zero), qa);
+            vec_t cThem2 = vec_min_epi16(vec_max_epi16(them2, zero), qa);
+
+            // (cUs   * (cUs   >> 1)) >> 8;
+            vec_t actUs1   = _mm256_mulhi_epi16(cUs1, _mm256_slli_epi16(cUs1, 7));
+            vec_t actUs2   = _mm256_mulhi_epi16(cUs2, _mm256_slli_epi16(cUs2, 7));
+            vec_t actThem1 = _mm256_mulhi_epi16(cThem1, _mm256_slli_epi16(cThem1, 7));
+            vec_t actThem2 = _mm256_mulhi_epi16(cThem2, _mm256_slli_epi16(cThem2, 7));
+
+            vec_t us   = _mm256_packus_epi16(actUs1  , actUs2);
+            vec_t them = _mm256_packus_epi16(actThem1, actThem2);
+
+            vec_storeu((vec_t*) &activated[i                ], us);
+            vec_storeu((vec_t*) &activated[i + MINI_ACC_SIZE], them);
         }
 
-        constexpr int STEP  = I16_PER_REG;
-        constexpr int HALF  = STEP / 2;
-        constexpr int SPLIT = C == BLACK && NUM_REGS_DUAL != 0 ? NUM_REGS_PERS * STEP : -1; 
+        int32_t* inputsU = (int32_t*) &activated[0];
+        int32_t* inputsT = (int32_t*) &activated[MINI_ACC_SIZE];
 
-        const int o = L1_SIZE * 2 * (ourPiece < 6);
+        for (int i = 0; i < MINI_ACC_SIZE; i += 4) {
+            int32_t wUs = o + (sq * MINI_ACC_SIZE * 2) + (i / 4) * 4;
 
-        for (int i = 0; i < MINI_ACC_SIZE; i += STEP) {
-            int wOffset = C == WHITE ? i : MINI_ACC_SIZE + i;
+            vec_t inUs   = _mm256_set1_epi32(inputsU[i / 4]);
+            vec_t inThem = _mm256_set1_epi32(inputsT[i / 4]);
 
-            int n = ((sq ^ (56 * (C == BLACK))) * MINI_ACC_SIZE * 2) + i;
+            for (int m = 0; m < L2_SIZE; m += I32_PER_REG) {
+                vec_t wU = vec_loadu((vec_t*) &weights1[ wUs                  * L2_SIZE + 4 * m]);
+                vec_t wT = vec_loadu((vec_t*) &weights1[(wUs + MINI_ACC_SIZE) * L2_SIZE + 4 * m]);
 
-            vec_t acc = vec_loadu((vec_t*) &accumulator[n]);
-            vec_t c   = vec_max_epi16(vec_min_epi16(acc, qa), zero);
-
-            vec_t w;
-
-            if (i != SPLIT) {
-                w = vec_loadu((vec_t*) &weights1[o + (sq * MINI_ACC_SIZE * 2) + wOffset]);
-            } else {
-                w = vec_loadu2(
-                    (const halfvec_t*)(&weights1[o + (sq * MINI_ACC_SIZE * 2) + wOffset       ]),
-                    (const halfvec_t*)(&weights1[o + (sq * MINI_ACC_SIZE * 2) + wOffset + HALF])
-                );
+                dpbusd(sums[m / I32_PER_REG], inUs  , wU);
+                dpbusd(sums[m / I32_PER_REG], inThem, wT);
             }
-
-            vec_t prod  = vec_madd_epi16(c, vec_mullo_epi16(c, w));
-
-            sum = vec_add_epi32(sum, prod);
-        }
-
-        for (int i = MINI_ACC_SIZE; i < MINI_ACC_SIZE * 2; i += STEP) {
-            int wOffset = C == BLACK ? i - MINI_ACC_SIZE : i;
-
-            int n = ((sq ^ (56 * (C == BLACK))) * MINI_ACC_SIZE * 2) + i;
-
-            vec_t acc = vec_loadu((vec_t*) &accumulator[n]);
-            vec_t c   = vec_max_epi16(vec_min_epi16(acc, qa), zero);
-
-            vec_t w;
-
-            if (i != SPLIT) {
-                w = vec_loadu((vec_t*) &weights1[o + (sq * MINI_ACC_SIZE * 2) + wOffset]);
-            } else {
-                w = vec_loadu2(
-                    (const halfvec_t*)(&weights1[o + (sq * MINI_ACC_SIZE * 2) + wOffset       ]),
-                    (const halfvec_t*)(&weights1[o + (sq * MINI_ACC_SIZE * 2) + wOffset + HALF])
-                );
-            }
-
-            vec_t prod  = vec_madd_epi16(c, vec_mullo_epi16(c, w));
-
-            sum = vec_add_epi32(sum, prod);
         }
     }
 
-    output = hsum(sum);
+    while (themOcc) {
+        int sq = popLSB(themOcc);
 
-    return ((output / 403) + bias1[0]) * 133 / (64 * 403);
+        const int o = 0;
+
+        int nSTM = ((sq ^ (56 * (C == BLACK))) * MINI_ACC_SIZE * 2) + (C == BLACK ? MINI_ACC_SIZE : 0);
+        int nNTM = ((sq ^ (56 * (C == BLACK))) * MINI_ACC_SIZE * 2) + (C == WHITE ? MINI_ACC_SIZE : 0);
+
+        vec_t zero = vec_setzero();
+        vec_t qa   = vet_set1_epi16(255);
+
+        for (int i = 0; i < MINI_ACC_SIZE; i += I16_PER_REG * 2) {
+            vec_t us1   = vec_loadu((vec_t*) &accumulator[nSTM               + i]);
+            vec_t us2   = vec_loadu((vec_t*) &accumulator[nSTM + I16_PER_REG + i]);
+            vec_t them1 = vec_loadu((vec_t*) &accumulator[nNTM               + i]);
+            vec_t them2 = vec_loadu((vec_t*) &accumulator[nNTM + I16_PER_REG + i]);
+
+            vec_t cUs1   = vec_min_epi16(vec_max_epi16(us1  , zero), qa);
+            vec_t cUs2   = vec_min_epi16(vec_max_epi16(us2  , zero), qa);
+            vec_t cThem1 = vec_min_epi16(vec_max_epi16(them1, zero), qa);
+            vec_t cThem2 = vec_min_epi16(vec_max_epi16(them2, zero), qa);
+
+            // (cUs   * (cUs   >> 1)) >> 8;
+            vec_t actUs1   = _mm256_mulhi_epi16(cUs1, _mm256_slli_epi16(cUs1, 7));
+            vec_t actUs2   = _mm256_mulhi_epi16(cUs2, _mm256_slli_epi16(cUs2, 7));
+            vec_t actThem1 = _mm256_mulhi_epi16(cThem1, _mm256_slli_epi16(cThem1, 7));
+            vec_t actThem2 = _mm256_mulhi_epi16(cThem2, _mm256_slli_epi16(cThem2, 7));
+
+            vec_t us   = _mm256_packus_epi16(actUs1  , actUs2);
+            vec_t them = _mm256_packus_epi16(actThem1, actThem2);
+
+            vec_storeu((vec_t*) &activated[i                ], us);
+            vec_storeu((vec_t*) &activated[i + MINI_ACC_SIZE], them);
+        }
+
+        int32_t* inputsU = (int32_t*) &activated[0];
+        int32_t* inputsT = (int32_t*) &activated[MINI_ACC_SIZE];
+
+        for (int i = 0; i < MINI_ACC_SIZE; i += 4) {
+            int32_t wUs = o + (sq * MINI_ACC_SIZE * 2) + (i / 4) * 4;
+
+            vec_t inUs   = _mm256_set1_epi32(inputsU[i / 4]);
+            vec_t inThem = _mm256_set1_epi32(inputsT[i / 4]);
+
+            for (int m = 0; m < L2_SIZE; m += I32_PER_REG) {
+                vec_t wU = vec_loadu((vec_t*) &weights1[ wUs                  * L2_SIZE + 4 * m]);
+                vec_t wT = vec_loadu((vec_t*) &weights1[(wUs + MINI_ACC_SIZE) * L2_SIZE + 4 * m]);
+
+                dpbusd(sums[m / I32_PER_REG], inUs  , wU);
+                dpbusd(sums[m / I32_PER_REG], inThem, wT);
+            }
+        }
+    }
+
+    constexpr float DEQUANT_MUL = 256.0f * 2.0f / 255.0f / 255.0f / 193.0f;
+
+    __m256 dequant = _mm256_set1_ps(DEQUANT_MUL);
+    __m256 zero    = _mm256_set1_ps(0);
+
+    for (int i = 0; i < L2_SIZE; i += I32_PER_REG) {
+        __m256 val = _mm256_mul_ps(_mm256_cvtepi32_ps(sums[i / I32_PER_REG]), dequant);
+        __m256 act = _mm256_max_ps(val, zero);
+
+        _mm256_store_ps(&l1Out[i], act);
+    }
+
+    return laterLayers(l1Out);
+}
+
+
+inline int Net::laterLayers(float* l1Out) {
+    constexpr int F32_PER_REG = sizeof(vec_t) / sizeof(float);
+
+    float l2Out[L3_SIZE];
+    float output = bias3[0];
+
+    __m256 zero = _mm256_setzero_ps();
+
+    __m256 damsk[L3_SIZE / F32_PER_REG];
+
+    for (int i = 0; i < L3_SIZE; i += F32_PER_REG)
+        damsk[i / F32_PER_REG] = _mm256_loadu_ps(&bias2[i]);
+
+    for (int n = 0; n < L2_SIZE; n++) {
+        __m256 in = _mm256_set1_ps(l1Out[n]);
+
+        for (int m = 0; m < L3_SIZE; m += F32_PER_REG) {
+            __m256 w = _mm256_loadu_ps(&weights2[n * L3_SIZE + m]);
+            damsk[m / F32_PER_REG] = _mm256_fmadd_ps(in, w, damsk[m / F32_PER_REG]);
+        }
+    }
+
+    __m256 one = _mm256_set1_ps(1.0f);
+
+    for (int i = 0; i < L3_SIZE; i += F32_PER_REG) {
+        __m256 c = _mm256_min_ps(_mm256_max_ps(damsk[i / F32_PER_REG], zero), one);
+
+        _mm256_storeu_ps(&l2Out[i], _mm256_mul_ps(c, c));
+    }
+
+    __m256 acc = _mm256_setzero_ps();
+
+    for (int i = 0; i < L3_SIZE; i += F32_PER_REG) {
+        __m256 l2 = _mm256_loadu_ps(&l2Out[i]);
+        __m256 w  = _mm256_loadu_ps(&weights3[i]);
+        
+        acc = _mm256_fmadd_ps(l2, w, acc);
+    }
+
+    __m128 hi = _mm256_extractf128_ps(acc, 1);
+    __m128 lo = _mm256_castps256_ps128(acc);
+
+    __m128 sum = _mm_add_ps(hi, lo);
+
+    sum = _mm_hadd_ps(sum, sum);
+    sum = _mm_hadd_ps(sum, sum);
+
+    output += _mm_cvtss_f32(sum);
+
+    return output * 133;
 }
 
 inline void Net::refreshMiniAcc(Position& pos, Piece piece, int square) {
