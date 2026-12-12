@@ -628,13 +628,13 @@ int Net::calculate(Position& pos) {
             vec_t cThem2 = vec_min_epi16(vec_max_epi16(them2, zero), qa);
 
             // (cUs   * (cUs   >> 1)) >> 8;
-            vec_t actUs1   = _mm256_mulhi_epi16(cUs1, _mm256_slli_epi16(cUs1, 7));
-            vec_t actUs2   = _mm256_mulhi_epi16(cUs2, _mm256_slli_epi16(cUs2, 7));
-            vec_t actThem1 = _mm256_mulhi_epi16(cThem1, _mm256_slli_epi16(cThem1, 7));
-            vec_t actThem2 = _mm256_mulhi_epi16(cThem2, _mm256_slli_epi16(cThem2, 7));
+            vec_t actUs1   = vec_mulhi_epi16(cUs1,   vec_slli_epi16(cUs1, 7));
+            vec_t actUs2   = vec_mulhi_epi16(cUs2,   vec_slli_epi16(cUs2, 7));
+            vec_t actThem1 = vec_mulhi_epi16(cThem1, vec_slli_epi16(cThem1, 7));
+            vec_t actThem2 = vec_mulhi_epi16(cThem2, vec_slli_epi16(cThem2, 7));
 
-            vec_t us   = _mm256_packus_epi16(actUs1  , actUs2);
-            vec_t them = _mm256_packus_epi16(actThem1, actThem2);
+            vec_t us   = vec_packus_epi16(actUs1  , actUs2);
+            vec_t them = vec_packus_epi16(actThem1, actThem2);
 
             vec_storeu((vec_t*) &activated[i                ], us);
             vec_storeu((vec_t*) &activated[i + MINI_ACC_SIZE], them);
@@ -646,8 +646,8 @@ int Net::calculate(Position& pos) {
         for (int i = 0; i < MINI_ACC_SIZE; i += 4) {
             int32_t wUs = o + (sq * MINI_ACC_SIZE * 2) + (i / 4) * 4;
 
-            vec_t inUs   = _mm256_set1_epi32(inputsU[i / 4]);
-            vec_t inThem = _mm256_set1_epi32(inputsT[i / 4]);
+            vec_t inUs   = vec_set1_epi32(inputsU[i / 4]);
+            vec_t inThem = vec_set1_epi32(inputsT[i / 4]);
 
             for (int m = 0; m < L2_SIZE; m += I32_PER_REG) {
                 vec_t wU = vec_loadu((vec_t*) &weights1[ wUs                  * L2_SIZE + 4 * m]);
@@ -682,13 +682,13 @@ int Net::calculate(Position& pos) {
             vec_t cThem2 = vec_min_epi16(vec_max_epi16(them2, zero), qa);
 
             // (cUs   * (cUs   >> 1)) >> 8;
-            vec_t actUs1   = _mm256_mulhi_epi16(cUs1, _mm256_slli_epi16(cUs1, 7));
-            vec_t actUs2   = _mm256_mulhi_epi16(cUs2, _mm256_slli_epi16(cUs2, 7));
-            vec_t actThem1 = _mm256_mulhi_epi16(cThem1, _mm256_slli_epi16(cThem1, 7));
-            vec_t actThem2 = _mm256_mulhi_epi16(cThem2, _mm256_slli_epi16(cThem2, 7));
+            vec_t actUs1   = vec_mulhi_epi16(cUs1, vec_slli_epi16(cUs1, 7));
+            vec_t actUs2   = vec_mulhi_epi16(cUs2, vec_slli_epi16(cUs2, 7));
+            vec_t actThem1 = vec_mulhi_epi16(cThem1, vec_slli_epi16(cThem1, 7));
+            vec_t actThem2 = vec_mulhi_epi16(cThem2, vec_slli_epi16(cThem2, 7));
 
-            vec_t us   = _mm256_packus_epi16(actUs1  , actUs2);
-            vec_t them = _mm256_packus_epi16(actThem1, actThem2);
+            vec_t us   = vec_packus_epi16(actUs1  , actUs2);
+            vec_t them = vec_packus_epi16(actThem1, actThem2);
 
             vec_storeu((vec_t*) &activated[i                ], us);
             vec_storeu((vec_t*) &activated[i + MINI_ACC_SIZE], them);
@@ -700,8 +700,8 @@ int Net::calculate(Position& pos) {
         for (int i = 0; i < MINI_ACC_SIZE; i += 4) {
             int32_t wUs = o + (sq * MINI_ACC_SIZE * 2) + (i / 4) * 4;
 
-            vec_t inUs   = _mm256_set1_epi32(inputsU[i / 4]);
-            vec_t inThem = _mm256_set1_epi32(inputsT[i / 4]);
+            vec_t inUs   = vec_set1_epi32(inputsU[i / 4]);
+            vec_t inThem = vec_set1_epi32(inputsT[i / 4]);
 
             for (int m = 0; m < L2_SIZE; m += I32_PER_REG) {
                 vec_t wU = vec_loadu((vec_t*) &weights1[ wUs                  * L2_SIZE + 4 * m]);
@@ -715,14 +715,14 @@ int Net::calculate(Position& pos) {
 
     constexpr float DEQUANT_MUL = 256.0f * 2.0f / 255.0f / 255.0f / 193.0f;
 
-    __m256 dequant = _mm256_set1_ps(DEQUANT_MUL);
-    __m256 zero    = _mm256_set1_ps(0);
+    vecf_t dequant = vec_set1_ps(DEQUANT_MUL);
+    vecf_t zero    = vec_setzero();
 
     for (int i = 0; i < L2_SIZE; i += I32_PER_REG) {
-        __m256 val = _mm256_mul_ps(_mm256_cvtepi32_ps(sums[i / I32_PER_REG]), dequant);
-        __m256 act = _mm256_max_ps(val, zero);
+        vecf_t val = vec_mul_ps(vec_cvtepi32_ps(sums[i / I32_PER_REG]), dequant);
+        vecf_t act = vec_max_ps(val, zero);
 
-        _mm256_store_ps(&l1Out[i], act);
+        vec_store_ps(&l1Out[i], act);
     }
 
     return laterLayers(l1Out);
@@ -735,48 +735,40 @@ inline int Net::laterLayers(float* l1Out) {
     float l2Out[L3_SIZE];
     float output = bias3[0];
 
-    __m256 zero = _mm256_setzero_ps();
+    vecf_t zero = vec_setzero();
 
-    __m256 damsk[L3_SIZE / F32_PER_REG];
+    vecf_t damsk[L3_SIZE / F32_PER_REG];
 
     for (int i = 0; i < L3_SIZE; i += F32_PER_REG)
-        damsk[i / F32_PER_REG] = _mm256_loadu_ps(&bias2[i]);
+        damsk[i / F32_PER_REG] = vec_loadu_ps(&bias2[i]);
 
     for (int n = 0; n < L2_SIZE; n++) {
-        __m256 in = _mm256_set1_ps(l1Out[n]);
+        vecf_t in = vec_set1_ps(l1Out[n]);
 
         for (int m = 0; m < L3_SIZE; m += F32_PER_REG) {
-            __m256 w = _mm256_loadu_ps(&weights2[n * L3_SIZE + m]);
-            damsk[m / F32_PER_REG] = _mm256_fmadd_ps(in, w, damsk[m / F32_PER_REG]);
+            vecf_t w = vec_loadu_ps(&weights2[n * L3_SIZE + m]);
+            damsk[m / F32_PER_REG] = vec_fmadd_ps(in, w, damsk[m / F32_PER_REG]);
         }
     }
 
-    __m256 one = _mm256_set1_ps(1.0f);
+    vecf_t one = vec_set1_ps(1.0f);
 
     for (int i = 0; i < L3_SIZE; i += F32_PER_REG) {
-        __m256 c = _mm256_min_ps(_mm256_max_ps(damsk[i / F32_PER_REG], zero), one);
+        vecf_t c = vec_min_ps(vec_max_ps(damsk[i / F32_PER_REG], zero), one);
 
-        _mm256_storeu_ps(&l2Out[i], _mm256_mul_ps(c, c));
+        vec_storeu_ps(&l2Out[i], vec_mul_ps(c, c));
     }
 
-    __m256 acc = _mm256_setzero_ps();
+    vecf_t acc = vec_setzero();
 
     for (int i = 0; i < L3_SIZE; i += F32_PER_REG) {
-        __m256 l2 = _mm256_loadu_ps(&l2Out[i]);
-        __m256 w  = _mm256_loadu_ps(&weights3[i]);
+        vecf_t l2 = vec_loadu_ps(&l2Out[i]);
+        vecf_t w  = vec_loadu_ps(&weights3[i]);
         
-        acc = _mm256_fmadd_ps(l2, w, acc);
+        acc = vec_fmadd_ps(l2, w, acc);
     }
 
-    __m128 hi = _mm256_extractf128_ps(acc, 1);
-    __m128 lo = _mm256_castps256_ps128(acc);
-
-    __m128 sum = _mm_add_ps(hi, lo);
-
-    sum = _mm_hadd_ps(sum, sum);
-    sum = _mm_hadd_ps(sum, sum);
-
-    output += _mm_cvtss_f32(sum);
+    output += hsum_ps(acc);
 
     return output * 133;
 }
