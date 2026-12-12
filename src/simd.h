@@ -78,11 +78,15 @@ inline void dpbusd(vec_t& sum, vec_t inputs, vec_t weights) {
 #else 
 
 using vec_t     = __m128i;
+using vecf_t    = __m128;
 using halfvec_t = int64_t;
 
 #define vec_loadu _mm_loadu_si128
+#define vec_loadu_ps _mm_loadu_ps
 
 #define vec_storeu _mm_storeu_si128
+#define vec_storeu_ps _mm_storeu_ps
+#define vec_store_ps _mm_store_ps
 
 #define vec_add_epi32 _mm_add_epi32
 #define vec_add_epi16 _mm_add_epi16
@@ -90,12 +94,26 @@ using halfvec_t = int64_t;
 
 #define vec_madd_epi16 _mm_madd_epi16
 #define vec_mullo_epi16 _mm_mullo_epi16
+#define vec_mulhi_epi16 _mm_mulhi_epi16
+#define vec_mul_ps _mm_mul_ps
+#define vec_fmadd_ps _mm_fmadd_ps
+
+#define vec_slli_epi16 _mm_slli_epi16
+
+#define vec_packus_epi16 _mm_packus_epi16
+
+#define vec_cvtepi32_ps _mm_cvtepi32_ps
 
 #define vec_max_epi16 _mm_max_epi16
 #define vec_min_epi16 _mm_min_epi16
+#define vec_max_ps _mm_max_ps
+#define vec_min_ps _mm_min_ps
 
 #define vec_setzero _mm_setzero_ps
 #define vet_set1_epi16 _mm_set1_epi16
+#define vec_set1_epi32 _mm_set1_epi32
+#define vec_set1_ps _mm_set1_ps
+
 
 inline vec_t vec_loadu2(const halfvec_t* hi, const halfvec_t* lo) {
     vec_t vec_lo = _mm_loadl_epi64((vec_t*) lo);
@@ -104,7 +122,7 @@ inline vec_t vec_loadu2(const halfvec_t* hi, const halfvec_t* lo) {
     return _mm_unpacklo_epi64(vec_lo, vec_hi);
 }
 
-// https://stackoverflow.com/a  /35270026
+// https://stackoverflow.com/a/35270026
 inline int hsum(vec_t v) {
     __m128i sum64 = _mm_add_epi32(v, _mm_unpackhi_epi64(v, v));
     __m128i sum32 = _mm_add_epi32(sum64, _mm_shufflelo_epi16(sum64, _MM_SHUFFLE(1, 0, 3, 2)));
@@ -112,8 +130,19 @@ inline int hsum(vec_t v) {
     return _mm_cvtsi128_si32(sum32);
 }
 
+inline float hsum_ps(vecf_t v) {
+    __m128 sum = _mm_hadd_ps(v, v);
+
+    sum = _mm_hadd_ps(sum, sum);
+
+    return _mm_cvtss_f32(sum);
+}
+
 inline void dpbusd(vec_t& sum, vec_t inputs, vec_t weights) {
-    (void) inputs; (void) weights; (void) sum;
+    vec_t prod = _mm_maddubs_epi16(inputs, weights);
+    vec_t wide = _mm_madd_epi16(prod, _mm_set1_epi16(1));
+
+    sum = _mm_add_epi32(sum, wide);
 }
 
 #endif

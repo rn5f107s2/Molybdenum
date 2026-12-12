@@ -39,10 +39,10 @@ void preprocess(std::ofstream& outfile) {
 
     vec_t v_a = vec_loadu((vec_t*) a);
     vec_t v_b = vec_loadu((vec_t*) b);
-    vec_storeu((vec_t*) &c[0], _mm256_packus_epi16(v_a, v_b));
+    vec_storeu((vec_t*) &c[0], vec_packus_epi16(v_a, v_b));
 
     for (int i = 0; i < MINI_ACC_SIZE; i++)
-        packus_map[i] = c[i % (I16_PER_REG * 2)] + i / (I16_PER_REG * 2);
+        packus_map[i] = c[i % (I16_PER_REG * 2)] + (I16_PER_REG * 2) * (i / (I16_PER_REG * 2));
 
 
     for (int fpc = 0; fpc < 12; fpc++)
