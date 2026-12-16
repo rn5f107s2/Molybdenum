@@ -3,6 +3,67 @@
 #include <immintrin.h>
 #include <cstdint>
 
+#ifdef __AVX512VNNI__
+
+using vec_t     = __m512i;
+using vecf_t    = __m512;
+using halfvec_t = __m256i;
+
+#define vec_loadu  _mm512_loadu_si512
+#define vec_loadu_ps _mm512_loadu_ps
+
+#define vec_storeu _mm512_storeu_si512
+#define vec_storeu_ps _mm512_storeu_ps
+#define vec_store_ps _mm512_store_ps
+
+#define vec_add_epi32 _mm512_add_epi32
+#define vec_add_epi16 _mm512_add_epi16
+#define vec_sub_epi16 _mm512_sub_epi16
+
+#define vec_madd_epi16 _mm512_madd_epi16
+#define vec_mullo_epi16 _mm512_mullo_epi16
+#define vec_mulhi_epi16 _mm512_mulhi_epi16
+#define vec_mul_ps _mm512_mul_ps
+#define vec_fmadd_ps _mm512_fmadd_ps
+
+#define vec_slli_epi16 _mm512_slli_epi16
+
+#define vec_packus_epi16 _mm512_packus_epi16
+
+#define vec_cvtepi32_ps _mm512_cvtepi32_ps
+
+#define vec_max_epi16 _mm512_max_epi16
+#define vec_min_epi16 _mm512_min_epi16
+#define vec_max_ps _mm512_max_ps
+#define vec_min_ps _mm512_min_ps
+
+#define vec_setzero _mm512_setzero_ps
+#define vet_set1_epi16 _mm512_set1_epi16
+#define vec_set1_epi32 _mm512_set1_epi32
+#define vec_set1_ps _mm512_set1_ps
+
+inline vec_t vec_loadu2(const halfvec_t* hi, const halfvec_t* lo) {
+    return _mm512_loadu2_m256i(hi, lo);
+}
+
+// https://stackoverflow.com/a/35270026
+inline int hsum(vec_t v) {
+    return _mm512_reduce_add_epi32(v);
+}
+
+inline float hsum_ps(vecf_t v) {
+    return _mm512_reduce_add_ps(v);
+}
+
+inline void dpbusd(vec_t& sum, vec_t inputs, vec_t weights) {
+    vec_t prod = _mm512_maddubs_epi16(inputs, weights);
+    vec_t wide = _mm512_madd_epi16(prod, _mm512_set1_epi16(1));
+
+    sum = _mm512_add_epi32(sum, wide);
+}
+
+
+#else
 #ifdef __AVX2__
 
 using vec_t     = __m256i;
@@ -145,4 +206,5 @@ inline void dpbusd(vec_t& sum, vec_t inputs, vec_t weights) {
     sum = _mm_add_epi32(sum, wide);
 }
 
+#endif
 #endif
