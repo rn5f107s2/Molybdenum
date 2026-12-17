@@ -43,7 +43,8 @@ using halfvec_t = __m256i;
 #define vec_set1_ps _mm512_set1_ps
 
 inline vec_t vec_loadu2(const halfvec_t* hi, const halfvec_t* lo) {
-    return _mm512_loadu2_m256i(hi, lo);
+    return _mm512_inserti64x4(_mm512_castsi256_si512(_mm256_loadu_si256(lo)),
+                              _mm256_loadu_si256(hi), 1);
 }
 
 // https://stackoverflow.com/a/35270026

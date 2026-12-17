@@ -606,8 +606,14 @@ int Net::calculate(Position& pos) {
     vec_t sums[1];
 #endif
 
+#ifndef __AVX512VNNI__
     for (int i = 0; i < L2_SIZE; i += I32_PER_REG)
         sums[i / I32_PER_REG] = vec_loadu((vec_t*) &bias1[i]);
+#else
+    // low 256 bits = bias1[0..7], high 256 bits = zero (second-group accumulators)
+    sums[0] = _mm512_inserti64x4(_mm512_setzero_si512(),
+                                 _mm256_loadu_si256((const __m256i*) &bias1[0]), 0);
+#endif
 
     while (usOcc) {
         int sq = popLSB(usOcc);
@@ -654,16 +660,16 @@ int Net::calculate(Position& pos) {
             vec_t inUs   = vec_set1_epi32(inputsU[i / 4]);
             vec_t inThem = vec_set1_epi32(inputsT[i / 4]);
 #else
-            halfvec_t inUs1   = vec_set1_epi32(inputsU[i / 4]);
-            halfvec_t inThem1 = vec_set1_epi32(inputsT[i / 4]);
+            __m256i inUs1   = _mm256_set1_epi32(inputsU[i / 4]);
+            __m256i inThem1 = _mm256_set1_epi32(inputsT[i / 4]);
 
             i += 4;
 
-            halfvec_t inUs2   = vec_set1_epi32(inputsU[i / 4]);
-            halfvec_t inThem2 = vec_set1_epi32(inputsT[i / 4]);
+            __m256i inUs2   = _mm256_set1_epi32(inputsU[i / 4]);
+            __m256i inThem2 = _mm256_set1_epi32(inputsT[i / 4]);
 
-            vec_t inUs   = _mm512_loadu2_m256i(inUs1  , inUs2  );
-            vec_t inThem = _mm512_loadu2_m256i(inThem1, inThem2);
+            vec_t inUs   = _mm512_inserti64x4(_mm512_castsi256_si512(inUs1), inUs2, 1);
+            vec_t inThem = _mm512_inserti64x4(_mm512_castsi256_si512(inThem1), inThem2, 1);
 #endif
 
             for (int m = 0; m < L2_SIZE; m += I32_PER_REG) {
@@ -721,16 +727,16 @@ int Net::calculate(Position& pos) {
             vec_t inUs   = vec_set1_epi32(inputsU[i / 4]);
             vec_t inThem = vec_set1_epi32(inputsT[i / 4]);
 #else
-            halfvec_t inUs1   = vec_set1_epi32(inputsU[i / 4]);
-            halfvec_t inThem1 = vec_set1_epi32(inputsT[i / 4]);
+            __m256i inUs1   = _mm256_set1_epi32(inputsU[i / 4]);
+            __m256i inThem1 = _mm256_set1_epi32(inputsT[i / 4]);
 
             i += 4;
 
-            halfvec_t inUs2   = vec_set1_epi32(inputsU[i / 4]);
-            halfvec_t inThem2 = vec_set1_epi32(inputsT[i / 4]);
+            __m256i inUs2   = _mm256_set1_epi32(inputsU[i / 4]);
+            __m256i inThem2 = _mm256_set1_epi32(inputsT[i / 4]);
 
-            vec_t inUs   = _mm512_loadu2_m256i(inUs1  , inUs2  );
-            vec_t inThem = _mm512_loadu2_m256i(inThem1, inThem2);
+            vec_t inUs   = _mm512_inserti64x4(_mm512_castsi256_si512(inUs1), inUs2, 1);
+            vec_t inThem = _mm512_inserti64x4(_mm512_castsi256_si512(inThem1), inThem2, 1);
 #endif
 
             for (int m = 0; m < L2_SIZE; m += I32_PER_REG) {
@@ -745,8 +751,8 @@ int Net::calculate(Position& pos) {
 
     constexpr float DEQUANT_MUL = 256.0f * 2.0f / 255.0f / 255.0f / 193.0f;
 
-    vecf_t dequant = vec_set1_ps(DEQUANT_MUL);
-    vecf_t zero    = vec_setzero();
+    [[maybe_unused]] vecf_t dequant = vec_set1_ps(DEQUANT_MUL);
+    [[maybe_unused]] vecf_t zero    = vec_setzero();
 
     for (int i = 0; i < L2_SIZE; i += I32_PER_REG) {
 #ifndef __AVX512VNNI__
@@ -755,13 +761,13 @@ int Net::calculate(Position& pos) {
 
         vec_store_ps(&l1Out[i], act);
 #else
-        halfvec_t lo = _mm512_castsi512_si256(sums[i / I32_PER_REG]);
-        halfvec_t hi = _mm512_extracti32x8_epi32 (v512, 1);
+        __m256i lo  = _mm512_castsi512_si256(sums[i / I32_PER_REG]);
+        __m256i hi  = _mm512_extracti64x4_epi64(sums[i / I32_PER_REG], 1);
 
-        halfvec_t res = _mm256_add_epi32(lo, hi);
+        __m256i res = _mm256_add_epi32(lo, hi);
 
-        __m256 val = _mm256_mul_ps(_mm256_cvtepi32_ps(res), dequant);
-        __m256 act = _mm256_max_ps(val, zero);
+        __m256 val = _mm256_mul_ps(_mm256_cvtepi32_ps(res), _mm256_set1_ps(DEQUANT_MUL));
+        __m256 act = _mm256_max_ps(val, _mm256_setzero_ps());
 
         _mm256_store_ps(&l1Out[i], act);
 #endif
