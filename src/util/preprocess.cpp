@@ -44,6 +44,14 @@ void preprocess(std::ofstream& outfile) {
     for (int i = 0; i < MINI_ACC_SIZE; i++)
         packus_map[i] = c[i % (I16_PER_REG * 2)] + (I16_PER_REG * 2) * (i / (I16_PER_REG * 2));
 
+    // packus_map maps activated byte -> accumulator element. The weights1 perm
+    // below needs the inverse (accumulator element -> activated byte). For AVX2
+    // the map happens to be an involution so both agree; for 512-bit packus it
+    // is not (6-cycles), which silently mispermutes the AVX512 net.
+    int16_t inv_packus_map[MINI_ACC_SIZE];
+    for (int i = 0; i < MINI_ACC_SIZE; i++)
+        inv_packus_map[packus_map[i]] = i;
+
 
     for (int fpc = 0; fpc < 12; fpc++)
        for (int fsq = 0; fsq < 64; fsq++)
@@ -57,7 +65,7 @@ void preprocess(std::ofstream& outfile) {
         for (int c = 0; c < 2; c++) {
             for (int n = 0; n < MINI_ACC_SIZE; n++) {
                 for (int m = 0; m < L2_SIZE; m++) {
-                    int np = packus_map[n];
+                    int np = inv_packus_map[n];
 
                     int oldSTM = L1_SIZE *  c + (sq * MINI_ACC_SIZE) + n;
                     int oldNTM = L1_SIZE * !c + ((sq ^ 56) * MINI_ACC_SIZE) + n;
