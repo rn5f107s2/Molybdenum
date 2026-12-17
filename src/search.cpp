@@ -75,8 +75,8 @@ int SearchState::iterativeDeepening(Position &pos, SearchTime &st, int maxDepth,
         const double tempStart = 1.0;
         const double tempDropoff = 1.0;
 
-        double max  = maxStart  * std::pow(maxDropoff , pos.movecount);
-        double temp = tempStart * std::pow(tempDropoff, pos.movecount);  
+        double max  = maxStart  * std::pow(maxDropoff , (pos.movecount + 9));
+        double temp = tempStart * std::pow(tempDropoff, (pos.movecount + 9));  
 
         double r = rand() / double(RAND_MAX);
 

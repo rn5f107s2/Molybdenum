@@ -79,6 +79,8 @@ void Position::setBoard(std::string fen) {
     movecount       = !moveCount.empty() ? stringRoRule50(moveCount) : 0;
     keyHistory.push(positionToKey(bitBoards, castlingRights, enPassantSquare, sideToMove));
     net->initAccumulator(*this);
+
+    moveCount = 0;
 }
 
 Move Position::fromToToMove(int from, int to, int promotionPiece, int flag) {
