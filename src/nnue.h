@@ -18,7 +18,7 @@ enum Toggle {
 };
 
 static constexpr int INPUT_SIZE = 12 * 64;
-static constexpr int MINI_ACC_SIZE = 32;
+static constexpr int MINI_ACC_SIZE = 64;
 static constexpr int L1_SIZE = MINI_ACC_SIZE * 64;
 static constexpr int L2_SIZE = 8;
 static constexpr int L3_SIZE = 32;
@@ -590,18 +590,6 @@ inline void Net::addaddSubSub(Position& pos, uint64_t cleanBitboard, int from, i
     refreshMiniAcc(pos, Piece(rook), rTo);
 }
 
-
-// https://stackoverflow.com/a/35270026
-inline int reduce_sum_avx2(__m256i v) {
-    __m128i hi128 = _mm256_extracti128_si256(v, 1);
-    __m128i lo128 = _mm256_castsi256_si128(v);
-    __m128i sum128 = _mm_add_epi32(hi128, lo128);
-    __m128i sum64 = _mm_add_epi32(sum128, _mm_unpackhi_epi64(sum128, sum128));
-    __m128i sum32 = _mm_add_epi32(sum64, _mm_shufflelo_epi16(sum64, _MM_SHUFFLE(1, 0, 3, 2)));
-
-    return _mm_cvtsi128_si32(sum32);
-}
-
 template<Color C> inline
 int Net::calculate(Position& pos) {
     uint64_t usOcc   = C == WHITE ? pos.getOccupied<WHITE>() : __builtin_bswap64(pos.getOccupied<BLACK>());
@@ -612,7 +600,11 @@ int Net::calculate(Position& pos) {
 
     constexpr int I32_PER_REG = I16_PER_REG / 2;
 
+#ifndef __AVX512VNNI__
     vec_t sums[L2_SIZE / I32_PER_REG];
+#else
+    vec_t sums[1];
+#endif
 
     for (int i = 0; i < L2_SIZE; i += I32_PER_REG)
         sums[i / I32_PER_REG] = vec_loadu((vec_t*) &bias1[i]);
@@ -658,8 +650,21 @@ int Net::calculate(Position& pos) {
         for (int i = 0; i < MINI_ACC_SIZE; i += 4) {
             int32_t wUs = o + (sq * MINI_ACC_SIZE * 2) + (i / 4) * 4;
 
+#ifndef __AVX512VNNI__
             vec_t inUs   = vec_set1_epi32(inputsU[i / 4]);
             vec_t inThem = vec_set1_epi32(inputsT[i / 4]);
+#else
+            halfvec_t inUs1   = vec_set1_epi32(inputsU[i / 4]);
+            halfvec_t inThem1 = vec_set1_epi32(inputsT[i / 4]);
+
+            i += 4;
+
+            halfvec_t inUs2   = vec_set1_epi32(inputsU[i / 4]);
+            halfvec_t inThem2 = vec_set1_epi32(inputsT[i / 4]);
+
+            vec_t inUs   = _mm512_loadu2_m256i(inUs1  , inUs2  );
+            vec_t inThem = _mm512_loadu2_m256i(inThem1, inThem2);
+#endif
 
             for (int m = 0; m < L2_SIZE; m += I32_PER_REG) {
                 vec_t wU = vec_loadu((vec_t*) &weights1[ wUs                  * L2_SIZE + 4 * m]);
@@ -712,8 +717,21 @@ int Net::calculate(Position& pos) {
         for (int i = 0; i < MINI_ACC_SIZE; i += 4) {
             int32_t wUs = o + (sq * MINI_ACC_SIZE * 2) + (i / 4) * 4;
 
+#ifndef __AVX512VNNI__
             vec_t inUs   = vec_set1_epi32(inputsU[i / 4]);
             vec_t inThem = vec_set1_epi32(inputsT[i / 4]);
+#else
+            halfvec_t inUs1   = vec_set1_epi32(inputsU[i / 4]);
+            halfvec_t inThem1 = vec_set1_epi32(inputsT[i / 4]);
+
+            i += 4;
+
+            halfvec_t inUs2   = vec_set1_epi32(inputsU[i / 4]);
+            halfvec_t inThem2 = vec_set1_epi32(inputsT[i / 4]);
+
+            vec_t inUs   = _mm512_loadu2_m256i(inUs1  , inUs2  );
+            vec_t inThem = _mm512_loadu2_m256i(inThem1, inThem2);
+#endif
 
             for (int m = 0; m < L2_SIZE; m += I32_PER_REG) {
                 vec_t wU = vec_loadu((vec_t*) &weights1[ wUs                  * L2_SIZE + 4 * m]);
@@ -731,10 +749,22 @@ int Net::calculate(Position& pos) {
     vecf_t zero    = vec_setzero();
 
     for (int i = 0; i < L2_SIZE; i += I32_PER_REG) {
+#ifndef __AVX512VNNI__
         vecf_t val = vec_mul_ps(vec_cvtepi32_ps(sums[i / I32_PER_REG]), dequant);
         vecf_t act = vec_max_ps(val, zero);
 
         vec_store_ps(&l1Out[i], act);
+#else
+        halfvec_t lo = _mm512_castsi512_si256(sums[i / I32_PER_REG]);
+        halfvec_t hi = _mm512_extracti32x8_epi32 (v512, 1);
+
+        halfvec_t res = _mm256_add_epi32(lo, hi);
+
+        __m256 val = _mm256_mul_ps(_mm256_cvtepi32_ps(res), dequant);
+        __m256 act = _mm256_max_ps(val, zero);
+
+        _mm256_store_ps(&l1Out[i], act);
+#endif
     }
 
     return laterLayers(l1Out);
