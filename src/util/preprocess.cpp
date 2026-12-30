@@ -54,21 +54,24 @@ void preprocess(std::ofstream& outfile) {
                             preprocessed.weights0[index_new<WHITE>(bpc, bsq, fpc, fsq) + n] = weights.weights0[index_old<WHITE>(bpc, bsq, fpc, fsq) + n];
 
     for (int sq = 0; sq < 64; sq++) {
-        for (int c = 0; c < 2; c++) {
+        for (int pc = 0; pc < 12; pc++) {
             for (int n = 0; n < MINI_ACC_SIZE; n++) {
                 for (int m = 0; m < L2_SIZE; m++) {
                     int np = packus_map[n];
 
-                    int oldSTM = L1_SIZE *  c + (sq * MINI_ACC_SIZE) + n;
-                    int oldNTM = L1_SIZE * !c + ((sq ^ 56) * MINI_ACC_SIZE) + n;
+                    int o = pc;
+                    int t = makePiece(typeOf(pc), !colorOf(pc));
 
-                    int newSTM = L1_SIZE * 2 * c + (sq * MINI_ACC_SIZE * 2);
-                    int newNTM = L1_SIZE * 2 * c + (sq * MINI_ACC_SIZE * 2) + MINI_ACC_SIZE;
+                    int oldSTM = o + ((sq * MINI_ACC_SIZE) + n) * 12;
+                    int oldNTM = t + (((sq ^ 56) * MINI_ACC_SIZE) + n) * 12;
+
+                    int newSTM = L1_SIZE * 2 * pc + (sq * MINI_ACC_SIZE * 2);
+                    int newNTM = L1_SIZE * 2 * pc + (sq * MINI_ACC_SIZE * 2) + MINI_ACC_SIZE;
 
                     int perm = (np / 4) * L2_SIZE * 4 + m * 4 + np % 4;
 
                     preprocessed.weights1[L2_SIZE * newSTM + perm] = weights.weights1[L2_SIZE * oldSTM + m];
-                    preprocessed.weights1[L2_SIZE * newNTM + perm] = weights.weights1[L2_SIZE * oldNTM + m + L1_SIZE * L2_SIZE * 2];
+                    preprocessed.weights1[L2_SIZE * newNTM + perm] = weights.weights1[L2_SIZE * oldNTM + m + L1_SIZE * L2_SIZE * 12];
                 }
             }
         }

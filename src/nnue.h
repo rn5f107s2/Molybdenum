@@ -44,11 +44,11 @@ struct NetWeights {
                                                    : L1_SIZE * INPUT_SIZE * 12;
 
     constexpr static int N_BIAS0 = PREPROCESSED ? L1_SIZE * 12
-                                                : L1_SIZE * 2;
+                                                : L1_SIZE;
 
     std::array<int16_t, N_WEIGHTS0> weights0{};
     std::array<int16_t, N_BIAS0> bias0{};
-    std::array<FT_W, L1_SIZE * L2_SIZE * 2 * 2> weights1{};
+    std::array<FT_W, L1_SIZE * L2_SIZE * 2 * 12> weights1{};
     std::array<B_T , L2_SIZE> bias1{};
     std::array<LW_T, L2_SIZE * L3_SIZE> weights2{};
     std::array<LW_T, L3_SIZE> bias2{};
@@ -70,7 +70,7 @@ class Net {
 public:
     const std::array<int16_t, L1_SIZE / 2 * INPUT_SIZE * 12>& weights0;
     const std::array<int16_t, L1_SIZE * 12>& bias0;
-    const std::array<int8_t, L1_SIZE * L2_SIZE * 2 * 2>& weights1;
+    const std::array<int8_t, L1_SIZE * L2_SIZE * 2 * 12>& weights1;
     const std::array<int, L2_SIZE>& bias1;
     const std::array<float, L2_SIZE * L3_SIZE>& weights2;
     const std::array<float, L3_SIZE>& bias2;
@@ -592,8 +592,7 @@ inline void Net::addaddSubSub(Position& pos, uint64_t cleanBitboard, int from, i
 
 template<Color C> inline
 int Net::calculate(Position& pos) {
-    uint64_t usOcc   = C == WHITE ? pos.getOccupied<WHITE>() : __builtin_bswap64(pos.getOccupied<BLACK>());
-    uint64_t themOcc = C == WHITE ? pos.getOccupied<BLACK>() : __builtin_bswap64(pos.getOccupied<WHITE>());
+    uint64_t occupied = C == WHITE ? pos.getOccupied() : __builtin_bswap64(pos.getOccupied());
     Piece* mailbox = &pos.pieceLocations[0];
 
     alignas(32) float l1Out[L2_SIZE];
@@ -605,64 +604,14 @@ int Net::calculate(Position& pos) {
     for (int i = 0; i < L2_SIZE; i += I32_PER_REG)
         sums[i / I32_PER_REG] = vec_loadu((vec_t*) &bias1[i]);
 
-    while (usOcc) {
-        int sq = popLSB(usOcc);
+    while (occupied) {
+        int sq = popLSB(occupied);
+        int pc = pos.pieceOn(sq ^ (C == BLACK ? 56 : 0));
 
-        const int o = L1_SIZE * 2;
+        if constexpr (C == BLACK)
+            pc = makePiece(typeOf(pc), !colorOf(pc));
 
-        int nSTM = ((sq ^ (56 * (C == BLACK))) * MINI_ACC_SIZE * 2) + (C == BLACK ? MINI_ACC_SIZE : 0);
-        int nNTM = ((sq ^ (56 * (C == BLACK))) * MINI_ACC_SIZE * 2) + (C == WHITE ? MINI_ACC_SIZE : 0);
-
-        vec_t zero = vec_setzero();
-        vec_t qa   = vet_set1_epi16(255);
-
-        for (int i = 0; i < MINI_ACC_SIZE; i += I16_PER_REG * 2) {
-            vec_t us1   = vec_loadu((vec_t*) &accumulator[nSTM               + i]);
-            vec_t us2   = vec_loadu((vec_t*) &accumulator[nSTM + I16_PER_REG + i]);
-            vec_t them1 = vec_loadu((vec_t*) &accumulator[nNTM               + i]);
-            vec_t them2 = vec_loadu((vec_t*) &accumulator[nNTM + I16_PER_REG + i]);
-
-            vec_t cUs1   = vec_min_epi16(vec_max_epi16(us1  , zero), qa);
-            vec_t cUs2   = vec_min_epi16(vec_max_epi16(us2  , zero), qa);
-            vec_t cThem1 = vec_min_epi16(vec_max_epi16(them1, zero), qa);
-            vec_t cThem2 = vec_min_epi16(vec_max_epi16(them2, zero), qa);
-
-            // (cUs   * (cUs   >> 1)) >> 8;
-            vec_t actUs1   = _mm256_mulhi_epi16(cUs1, _mm256_slli_epi16(cUs1, 7));
-            vec_t actUs2   = _mm256_mulhi_epi16(cUs2, _mm256_slli_epi16(cUs2, 7));
-            vec_t actThem1 = _mm256_mulhi_epi16(cThem1, _mm256_slli_epi16(cThem1, 7));
-            vec_t actThem2 = _mm256_mulhi_epi16(cThem2, _mm256_slli_epi16(cThem2, 7));
-
-            vec_t us   = _mm256_packus_epi16(actUs1  , actUs2);
-            vec_t them = _mm256_packus_epi16(actThem1, actThem2);
-
-            vec_storeu((vec_t*) &activated[i                ], us);
-            vec_storeu((vec_t*) &activated[i + MINI_ACC_SIZE], them);
-        }
-
-        int32_t* inputsU = (int32_t*) &activated[0];
-        int32_t* inputsT = (int32_t*) &activated[MINI_ACC_SIZE];
-
-        for (int i = 0; i < MINI_ACC_SIZE; i += 4) {
-            int32_t wUs = o + (sq * MINI_ACC_SIZE * 2) + (i / 4) * 4;
-
-            vec_t inUs   = _mm256_set1_epi32(inputsU[i / 4]);
-            vec_t inThem = _mm256_set1_epi32(inputsT[i / 4]);
-
-            for (int m = 0; m < L2_SIZE; m += I32_PER_REG) {
-                vec_t wU = vec_loadu((vec_t*) &weights1[ wUs                  * L2_SIZE + 4 * m]);
-                vec_t wT = vec_loadu((vec_t*) &weights1[(wUs + MINI_ACC_SIZE) * L2_SIZE + 4 * m]);
-
-                dpbusd(sums[m / I32_PER_REG], inUs  , wU);
-                dpbusd(sums[m / I32_PER_REG], inThem, wT);
-            }
-        }
-    }
-
-    while (themOcc) {
-        int sq = popLSB(themOcc);
-
-        const int o = 0;
+        const int o = pc * L1_SIZE * 2;
 
         int nSTM = ((sq ^ (56 * (C == BLACK))) * MINI_ACC_SIZE * 2) + (C == BLACK ? MINI_ACC_SIZE : 0);
         int nNTM = ((sq ^ (56 * (C == BLACK))) * MINI_ACC_SIZE * 2) + (C == WHITE ? MINI_ACC_SIZE : 0);
